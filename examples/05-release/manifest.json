@@ -1,11 +1,11 @@
 {
   "schema": "verity-manifest/v1",
   "created_at": "2026-11-18",
-  "workspace_hash": "3cba2732e4d2838e726d82c8424bc201cf04e88d259f581d832edd9b2167e9f7",
+  "workspace_hash": "4173a30d74976f71fd91be4728beb43e1f27bf9a188ea7e1da977f05edb072e8",
   "files": [
     {
       "path": "examples/05-release/07-验收回归清单.md",
-      "sha256": "47ae302586457a0eddd8e0d589a585b247d76a2d001dcf29abe97e09bad43965",
+      "sha256": "3bd3b143ff7f8b246c842b86e0f18b52a865f1a5ed429dea9434aec7a52738eb",
       "bytes": 6229,
       "tracked": true,
       "source_command": "python3 scripts/check_evidence.py examples/05-release/07-验收回归清单.md"
@@ -26,7 +26,7 @@
     },
     {
       "path": "examples/05-release/evidence/ev-runs.log",
-      "sha256": "ac2f254c96f3bd200ad7b926062c607f05531568cb23859ac18cf3ab2ac7a82b",
+      "sha256": "a1d8651bab450ae231e9bd15ec037f629cbf4fd2347010e4a899fd1e6e9b7a4f",
       "bytes": 633,
       "tracked": true,
       "source_command": "见 07 账本对应证据行的取证方式"
