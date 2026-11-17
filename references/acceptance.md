@@ -316,3 +316,33 @@
 - 批次标签统一 `v<版本>-batch-<n>`；语义不清的标签不许打。
 - 推送、改历史、删标签单独授权，不默认做。
 - 未覆盖项单列，写清是环境限制还是没做，不算进通过。
+
+### 8.9 批次计划与循环（1.5.0）
+
+多批次的“下一件事”不靠聊天记忆，也不靠调度方临时判断，靠一张计划表。
+
+**计划表**：默认放 `docs/验收/verity/batch-plan.json`，路径写进适配层；一个工程一张。每批记录：ID、类型（准备 / 修复 / 回归 / 复测 / 发布）、状态（pending / running / closing / closed / blocked / cancelled）、尝试次数、连续无进展轮数、计数、发现缺陷、已修缺陷、登记欠账、已清欠账、复核签字、标签、提交、进度哈希。
+
+**命令**（`scripts/verity_plan.py`）：
+
+```bash
+python3 scripts/verity_plan.py init --plan <计划表> --batches A:regression B:repair C:release
+python3 scripts/verity_plan.py next --plan <计划表>
+python3 scripts/verity_plan.py record --plan <计划表> --batch A --status closed --ledger <07> --reviewer-signed --tag <标签> --commit <提交>
+python3 scripts/verity_plan.py progress --plan <计划表> --batch A --hash <进度哈希>
+python3 scripts/verity_plan.py add --plan <计划表> --id R --type retest
+python3 scripts/verity_plan.py status --plan <计划表>
+```
+
+**循环协议**：每轮只做一件事，做完写回，再读下一件。
+
+1. 跑 `next`，只执行它返回的动作：`dispatch` / `monitor` / `close` / `fix_closure` / `escalate` / `plan_repair` / `plan_retest` / `plan_release` / `done` / `stopped`。
+2. 派批必须开新会话；任务书自包含，只带任务书、计划表路径、本批 07 路径，不带上一批聊天记录。
+3. 批次结束先 `record --ledger <07>`：计数只从 07 读，不接受调度方口述；收口条件不满足就按 `fix_closure` 补，不许改判据。
+4. 有未闭环缺陷就 `plan_repair`；有未闭环欠账就 `plan_retest`；两者都清零才 `plan_release`。
+5. 同一批连续 3 轮没有新证据（进度哈希不变）就 `escalate`，先换环境 / 通道 / 判据 / 数据中的一个维度；达到尝试上限还不动，就把未完成项记欠账，派修复或复测批，不许继续撞同一面墙。
+6. `blocked` 只允许附举证单；没有举证单只能记欠账继续。`done` / `stopped` 是仅有的两个终点。
+
+**状态源分工**：07 是单项状态的唯一来源；计划表只记批次级进度，计数从 07 读，不复制单项结论。两者对不上时以 07 为准，计划表按 07 重写。
+
+**无人值守的边界**：密码、加密页、开发数据重置、模拟器重装不属于阻塞；只有用户取消、越出开发范围的破坏性操作、密钥 / 生产 / 法律风险、指令冲突、数据损坏或安全风险才停。其余情况一律记欠账、补批、继续。

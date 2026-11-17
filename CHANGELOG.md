@@ -1,5 +1,28 @@
 # 更新日志
 
+## [v1.5.0] - 2026-11-18
+
+多批次编排从“批次之间靠人记”升级为“计划表驱动循环”：每轮只做一个动作，失败、漏验、新缺陷、欠账都会自动补批，直到完成或真阻塞。
+
+### 新增
+
+- `scripts/verity_plan.py`：批次计划状态机，支持 init / add / next / record / progress / status；计划表只记批次级进度，计数从 07 账本读。
+- `scripts/plan_selftest.py`：25 个状态转换用例，覆盖收口、缺陷、欠账、复测、发布、阻塞和升级。
+- `references/acceptance.md` §8.9：计划表结构、命令、循环协议、状态源分工和无人值守边界。
+
+### 变更
+
+- `SKILL.md` 多批次编排段增加计划表循环入口；版本号 1.4.4 → 1.5.0。
+- `scripts/selftest.py` 纳入计划状态机自测，总计 16/16。
+
+### 验证
+
+- `python3 scripts/selftest.py`：16/16 通过（含 plan-machine 25/25 转换）。
+- `python3 scripts/plan_selftest.py`：25/25 通过。
+- `python3 scripts/anti_examples.py`：59/59 夹具按预期。
+- `python3 scripts/check_coverage.py --selftest`：11/11 通过。
+- `python3 scripts/package.py --check`：通过（产品 27/30，资料 37/45，合计 64/80）。
+
 ## [v1.4.4] - 2026-11-17
 
 修多批次编排的“全绿才准开下一批”死结：批次收口与版本放行分成两条线，未覆盖项登记欠账后可以继续下一批；同时把防卡死纪律写进入口文件，并让检查器强制未覆盖项登记欠账。

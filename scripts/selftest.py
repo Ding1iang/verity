@@ -457,7 +457,26 @@ def main() -> int:
                 for line in output.splitlines():
                     print(f"       {line}")
 
-        total = len(cases) + len(v1_cases) + len(reviewer_cases)
+        # 批次计划状态机：单独跑 25 个转换用例，失败时把它的输出带出来。
+        plan_process = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parent / "plan_selftest.py")],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        plan_ok = plan_process.returncode == 0
+        plan_output = (plan_process.stdout + plan_process.stderr).strip().splitlines()
+
+        total = len(cases) + len(v1_cases) + len(reviewer_cases) + 1
+        if plan_ok:
+            passed += 1
+            print("[PASS] plan-machine：25/25 转换")
+        else:
+            failures.append("plan-machine")
+            print("[FAIL] plan-machine：批次计划状态机自测失败")
+            for line in plan_output[-25:]:
+                print(f"       {line}")
+
         scope_ok, scope_detail = check_scope_parser()
         total += 1
         if scope_ok:
