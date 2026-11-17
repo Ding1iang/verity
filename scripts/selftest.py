@@ -268,6 +268,48 @@ def make_v1_cases(root: Path) -> list[tuple[str, Path, str]]:
             "E_AUDIT_CONTRADICTION",
         )
     )
+
+    def uncovered(debt: bool):
+        """把 REL-01 改成未覆盖；debt=True 时补一条合规欠账，验证新规则不过度拦截。"""
+
+        def mutate(text: str) -> str:
+            lines = text.splitlines()
+            for index, line in enumerate(lines):
+                if line.startswith("| REL-01 |"):
+                    lines[index] = line[: line.rfind("| 通过 |")] + "| 未覆盖 |"
+            text = "\n".join(lines)
+            text = text.replace("- 交付结论：通过", "- 交付结论：未交付（失败）", 1)
+            text = text.replace(
+                "| 协作模式 | 单代理 |",
+                "| 协作模式 | 单代理 |\n| 批次类型 | 回归 |\n| 收口规则版本 | 2 |",
+                1,
+            )
+            if debt:
+                text = text.replace(
+                    "## 欠账\n\n无欠账。",
+                    "## 欠账\n\n| 欠账 ID | 验收项 | 原因分类 | 已试维度 | 解锁条件 | 复测批次 | 风险 |\n"
+                    "|---|---|---|---|---|---|---|\n"
+                    "| D-01 | AC-01 | 通道 | 环境、通道、数据 | 平板软键盘可用后重测 | B | 低 |",
+                    1,
+                )
+            return text
+
+        return mutate
+
+    cases.append(
+        (
+            "bad-v1-uncovered-no-debt",
+            anti_examples.v2_case(root, "bad-v1-uncovered-no-debt", uncovered(False)),
+            "E_DEBT_TABLE",
+        )
+    )
+    cases.append(
+        (
+            "good-v1-uncovered-with-debt",
+            anti_examples.v2_case(root, "good-v1-uncovered-with-debt", uncovered(True)),
+            "",
+        )
+    )
     return cases
 
 
@@ -350,13 +392,18 @@ def main() -> int:
         for label, ledger, expected in v1_cases:
             process = run_checker(ledger.parent)
             output = process.stdout + process.stderr
-            hit = expected in output
-            ok = process.returncode != 0 and hit
+            if expected:
+                hit = expected in output
+                ok = process.returncode != 0 and hit
+                detail = f"退出 {process.returncode}，{'命中 ' if hit else '未命中 '}{expected}"
+            else:
+                ok = process.returncode == 0
+                detail = f"退出 {process.returncode}，未交付账本带欠账表按结构合规放行"
             if ok:
                 passed += 1
-                print(f"[PASS] {label}：退出 {process.returncode}，命中 {expected}")
+                print(f"[PASS] {label}：{detail}")
             else:
-                print(f"[FAIL] {label}：退出 {process.returncode}，未命中 {expected}")
+                print(f"[FAIL] {label}：{detail}")
                 failures.append(label)
                 for line in output.splitlines():
                     print(f"       {line}")

@@ -2528,6 +2528,91 @@ def check_pass_debt(sections, conclusion: str, issues: list[Issue]) -> None:
         )
 
 
+V1_DEBT_DIMENSIONS = {"环境", "通道", "判据", "数据"}
+
+
+def check_uncovered_debt(sections, rows: list[dict], batch_values: dict, issues: list[Issue]) -> None:
+    """E_DEBT_*：未覆盖项必须在欠账表登记清楚，避免“未覆盖”变成随手写的出口。
+
+    只对“收口规则版本 2”的新账本生效；没有这个字段的老账本保持原行为，
+    升级技能包不会把历史批次全部判红。登记要求：每条未覆盖项一行，
+    写清至少三个已试维度（环境/通道/判据/数据）、解锁条件和复测批次。
+    """
+    if batch_values.get("收口规则版本", "").strip() != "2":
+        return
+    uncovered = [row for row in rows if row["status"] == "未覆盖"]
+    if not uncovered:
+        return
+    section = find_section(sections, "欠账")
+    if section is None:
+        issues.append(Issue("E_DEBT_SECTION", "有未覆盖项，但缺少“## 欠账”段"))
+        return
+    parsed = parse_first_table(section[2])
+    if parsed is None:
+        issues.append(Issue("E_DEBT_TABLE", "有未覆盖项，但“欠账”段没有登记表", section[1]))
+        return
+    _, header, raw_rows = parsed
+    normalized = [normalize_header(item) for item in header]
+
+    def column(*names: str) -> Optional[int]:
+        for name in names:
+            if name in normalized:
+                return normalized.index(name)
+        return None
+
+    item_index = column("验收项", "验收项id", "ac")
+    dim_index = column("已试维度", "已试通道", "已试")
+    unlock_index = column("解锁条件")
+    retest_index = column("复测批次")
+    if None in (item_index, dim_index, unlock_index, retest_index):
+        issues.append(
+            Issue(
+                "E_DEBT_TABLE",
+                "欠账表必须含“验收项 / 已试维度 / 解锁条件 / 复测批次”四列",
+                section[1],
+            )
+        )
+        return
+
+    entries = [row for _, row in raw_rows]
+    for row in uncovered:
+        item_id = row["id"]
+        # 欠账表的“验收项”可以写 07 行 ID，也可以写它覆盖的 AC 编号；
+        # 两种写法都能对上，避免因为叫法不同把已登记的欠账判成没登记。
+        candidates = {item_id, *row.get("covers", [])}
+        match = None
+        for entry in entries:
+            value = entry[item_index].strip() if item_index < len(entry) else ""
+            if candidates & set(re.split(r"[、,，/\s]+", value)):
+                match = entry
+                break
+        if match is None:
+            issues.append(
+                Issue("E_DEBT_MISSING", f"{item_id} 是未覆盖，但欠账表没有对应行", row["line"])
+            )
+            continue
+        raw_dims = match[dim_index] if dim_index < len(match) else ""
+        dims = [
+            part.strip()
+            for part in re.split(r"[、,，/]+", raw_dims)
+            if part.strip() in V1_DEBT_DIMENSIONS
+        ]
+        if len(set(dims)) < 3:
+            issues.append(
+                Issue(
+                    "E_DEBT_DIMENSION",
+                    f"{item_id} 的欠账只写了 {len(set(dims))} 个已试维度，至少要三个（环境/通道/判据/数据）",
+                    row["line"],
+                )
+            )
+        for index, label in ((unlock_index, "解锁条件"), (retest_index, "复测批次")):
+            value = match[index].strip() if index < len(match) else ""
+            if v1_value_empty(value):
+                issues.append(
+                    Issue("E_DEBT_FIELD", f"{item_id} 的欠账“{label}”为空", row["line"])
+                )
+
+
 def check_blocking_in_pass(
     sections,
     conclusion: str,
@@ -3189,6 +3274,7 @@ def check_v1_ledger(
     )
     check_blocking_form(ledger_dir, row_records, issues)
     check_pass_debt(sections, conclusion, issues)
+    check_uncovered_debt(sections, row_records, batch_values, issues)
     check_blocking_in_pass(sections, conclusion, ledger_dir, issues)
     check_artifact_stale(row_records, batch_values, batch_hap, root, ledger_dir, issues)
     check_completion_missing(sections, conclusion, acs, row_records, issues)

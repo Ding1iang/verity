@@ -1,5 +1,29 @@
 # 更新日志
 
+## [v1.4.4] - 2026-11-17
+
+修多批次编排的“全绿才准开下一批”死结：批次收口与版本放行分成两条线，未覆盖项登记欠账后可以继续下一批；同时把防卡死纪律写进入口文件，并让检查器强制未覆盖项登记欠账。
+
+### 新增
+
+- `SKILL.md`：新增“执行纪律（防卡死）”，明确单项未验不停批、一种通道失败不算一类能力缺失、复核自己派、目标模式不得拿 blocked 收工、不把选择交回用户。
+- `scripts/check_evidence.py`：新增 `E_DEBT_SECTION` / `E_DEBT_TABLE` / `E_DEBT_MISSING` / `E_DEBT_DIMENSION` / `E_DEBT_FIELD`；对“收口规则版本 2”的新账本强制未覆盖项登记欠账，至少三个已试维度、解锁条件和复测批次。
+- `templates/07-acceptance.md`：批次信息新增“批次类型”“收口规则版本”。
+- `scripts/selftest.py`：新增未覆盖欠账的正负两个样本。
+
+### 变更
+
+- `references/acceptance.md` §8.0：新增“启动前七样”，只在工程开始时确认一次，之后不再逐项问。
+- `references/acceptance.md` §8.3–8.5：批次收口（允许带未交付结论继续）与版本放行（全绿）分开；子会话 blocked 不再升级为全局阻塞。
+- `SKILL.md`、`references/acceptance.md`、`references/bug-fix.md`、`references/journey-acceptance.md`：统一“未覆盖写欠账继续、版本收口才清零”的口径。
+- 版本号 1.4.3 → 1.4.4。
+
+### 验证
+
+- `python3 scripts/selftest.py`：15/15 通过。
+- `python3 scripts/anti_examples.py`：59/59 夹具按预期。
+- `python3 scripts/package.py --check`：通过（产品 25/30，资料 37/45，合计 62/80）。
+
 ## [v1.4.3] - 2026-11-16
 
 修 CI 配置变更误伤示例证据：GitHub Actions 工作流和 Dependabot 配置文件不再计入实现变更，不改技能证据的适用范围。
