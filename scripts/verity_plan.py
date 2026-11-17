@@ -162,39 +162,33 @@ def next_action(plan: dict) -> dict:
     defects = open_defects(plan)
     debt = open_debt(plan)
 
-    # 只有存在未闭环缺陷时才派修复批；没有缺陷时修复批继续排队，不能抢跑。
-    if defects:
-        repair = _first_pending(plan, {"repair"})
-        if repair is None:
-            return {"action": "plan_repair", "ids": defects}
-        return {"action": "dispatch", "batch": repair["id"], "type": "repair"}
-
-    # 只有存在未闭环欠账时才派复测批；复测不过就继续留在 open_debt 里。
-    if debt:
-        retest = _first_pending(plan, {"retest"})
-        if retest is None:
-            return {"action": "plan_retest", "ids": debt}
-        return {"action": "dispatch", "batch": retest["id"], "type": "retest"}
-
+    # 按计划表顺序找第一个可执行批次：修复批要有缺陷，复测批要有欠账，
+    # 发布批要两者清零；没有对应工作的批次先跳过，不能空跑也不能堵住主线。
     pending = [item for item in plan["batches"] if item["status"] == "pending"]
-    if pending:
-        # 发布批必须等缺陷和欠账都清零；其余批次按计划表顺序派。
-        release = [item for item in pending if item["type"] == "release"]
-        if release and (defects or debt):
-            return {"action": "blocked", "reason": "发布批前仍有未闭环缺陷或欠账"}
-        return {"action": "dispatch", "batch": pending[0]["id"], "type": pending[0]["type"]}
+    for item in pending:
+        if item["type"] == "repair" and not defects:
+            continue
+        if item["type"] == "retest" and not debt:
+            continue
+        if item["type"] == "release" and (defects or debt):
+            continue
+        return {"action": "dispatch", "batch": item["id"], "type": item["type"]}
 
-    if all(item["status"] == "closed" for item in plan["batches"]):
-        if defects or debt:
-            return {"action": "plan_retest" if debt else "plan_repair", "ids": debt or defects}
-        release = [item for item in plan["batches"] if item["type"] == "release"]
-        if not release:
-            return {"action": "plan_release"}
-        if release[0]["status"] == "closed":
-            return {"action": "done"}
+    # 队列里没有可执行批次了，再决定补哪一种批。
+    if defects:
+        return {"action": "plan_repair", "ids": defects}
+    if debt:
+        return {"action": "plan_retest", "ids": debt}
+
+    release = [item for item in plan["batches"] if item["type"] == "release"]
+    if not release:
+        return {"action": "plan_release"}
+    if release[0]["status"] == "closed":
+        return {"action": "done"}
+    if release[0]["status"] == "pending":
         return {"action": "dispatch", "batch": release[0]["id"], "type": "release"}
+    return {"action": "invalid", "reason": "发布批状态异常"}
 
-    return {"action": "invalid", "reason": "没有可执行动作"}
 
 
 def cmd_init(args: argparse.Namespace) -> int:
