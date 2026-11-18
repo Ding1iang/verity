@@ -1209,6 +1209,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
         command.extend(["--adapter", str(adapter_path)])
     if args.run:
         command.append("--run")
+        command.extend(["--timeout", str(args.timeout)])
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     evidence_ok = result.returncode == 0
     detail = (result.stdout + result.stderr).strip().splitlines()[-1] if (result.stdout + result.stderr).strip() else ""
@@ -1800,6 +1801,7 @@ def build_parser() -> argparse.ArgumentParser:
     gate_parser.add_argument("--coverage", help="覆盖总表路径")
     gate_parser.add_argument("--team", action="store_true", help="启用防绕过（仅团队/高风险仓库）")
     gate_parser.add_argument("--run", action="store_true", help="按适配层 evidence_commands 真跑证据命令并阻断失败")
+    gate_parser.add_argument("--timeout", type=int, default=600, help="单条证据命令超时秒数，默认 600")
     gate_parser.add_argument("--base", default="HEAD~1", help="防绕过策略与 diff 的基线，默认 HEAD~1")
     gate_parser.add_argument("--release", action="store_true", help="发布模式：额外跑安全/脱敏扫描")
     gate_parser.add_argument(

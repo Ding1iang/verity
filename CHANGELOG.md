@@ -1,5 +1,17 @@
 # 更新日志
 
+## [v1.5.4] - 2026-11-18
+
+`gate --run` 的单条证据命令超时从写死 120 秒改为可配，默认 600 秒；项目静态门禁超过两分钟时不再被误判失败。
+
+### 修复
+
+- `scripts/verity.py`：`gate` 新增 `--timeout`，并透传给 `check_evidence.py --run`。
+
+### 验证
+
+- `python3 scripts/selftest.py`：16/16 通过。
+
 ## [v1.5.3] - 2026-11-18
 
 独立复核只对“通过”的验收项要求 supports；未覆盖/失败项不再被迫签 supports，避免复核造假。
