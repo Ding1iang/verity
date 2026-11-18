@@ -3886,7 +3886,10 @@ def run_evidence_commands(
                     and str(item.get("exit", "")) == "0"
                     and str(item.get("output_sha256", ""))
                     and str(item.get("hap_sha", "")).lower() == batch_hap
-                    and sorted(str(value) for value in item.get("ac_ids", [])) == sorted(ac_ids)
+                    # 记录里的 AC 覆盖可以是任务命令登记范围的超集：同一命令
+                    # 一次执行可以服务多条 AC，不能因为 ac_ids 多了就重跑并
+                    # 把 HEAD 改成文档提交，导致与批次被测提交对不上。
+                    and set(str(value) for value in item.get("ac_ids", [])).issuperset(set(ac_ids))
                 ),
                 None,
             )
