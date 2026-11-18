@@ -1,6 +1,6 @@
 ---
 name: verity
-version: 1.5.0
+version: 1.5.1
 description: 交付验收与多批次编排。当 AI 准备说完成时，用任务卡、证据分级、用户旅程、v1 schema 2 十三列与三包结论验证，不能证明就标未交付或阻塞；多批次工程按准备批 / 修复批 / 回归批串行编排，计划表驱动循环（批次可带欠账继续，版本放行才要求全绿）。
 ---
 
@@ -43,7 +43,7 @@ description: 交付验收与多批次编排。当 AI 准备说完成时，用任
 
 ## 多批次编排
 
-一个工程拆成多批串行跑时，调度方按 `references/acceptance.md` §8 执行：每批一个新会话、一份自包含任务书，每 15 分钟只读巡检；批结束按 §8.4.1 批次收口判定，允许带未交付结论开下一批，版本发布才按 §8.4.2 全绿放行。
+一个工程拆成多批串行跑时，调度方按 `references/acceptance.md` §8 执行：每批一个新会话、一份自包含任务书，每 10 分钟只读巡检；批结束按 §8.4.1 批次收口判定，允许带未交付结论开下一批，版本发布才按 §8.4.2 全绿放行。
 
 版本放行五条：批次标签解引用后等于最终提交；账本结论通过且欠账清零；独立复核由真实子代理会话签字且有 `verifier-run.json`；四道门禁全绿（总门禁必须带 `--coverage`）；工作区干净。
 
@@ -121,4 +121,4 @@ python3 scripts/verity.py report --ledger <07> --kind two-layer   # 两层汇报
 
 ## 版本与包结构
 
-当前版本：1.5.0。入口是本文件；规则正文在 `references/`，可复制模板在 `templates/`，端到端示例在 `examples/`，检查与打包脚本在 `scripts/`，初始化自测在 `tests/`，复核记录在 `docs/reviews/`。四种模式的索引见上方“四种模式怎么选”表，用户旅程规则见 `references/journey-acceptance.md`，多批次编排见 `references/acceptance.md` §8。
+当前版本：1.5.1。入口是本文件；规则正文在 `references/`，可复制模板在 `templates/`，端到端示例在 `examples/`，检查与打包脚本在 `scripts/`，初始化自测在 `tests/`，复核记录在 `docs/reviews/`。四种模式的索引见上方“四种模式怎么选”表，用户旅程规则见 `references/journey-acceptance.md`，多批次编排见 `references/acceptance.md` §8。
