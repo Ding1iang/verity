@@ -2066,7 +2066,15 @@ def check_independent_review(
         for ac_id in ids:
             covered.setdefault(ac_id, []).append(values)
 
-    expected = {ac_id for ac_id, _, _ in acs}
+    # 只要求“通过”的 AC 有 supports；未覆盖/失败的 AC 本来就不该被签 supports，
+    # 它们的处置在欠账表/缺陷段，强行要求会把复核逼成假签字。
+    passing_acs = {
+        ac_id
+        for row in rows
+        if row["status"] == "通过"
+        for ac_id in row["covers"]
+    }
+    expected = {ac_id for ac_id, _, _ in acs if ac_id in passing_acs}
     for ac_id in sorted(expected):
         verdicts = [item["verdict"] for item in covered.get(ac_id, [])]
         if "supports" not in verdicts:
