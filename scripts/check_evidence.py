@@ -1439,7 +1439,13 @@ def check_journey_section(
     if v1_text_empty(conclusion) or conclusion not in {"通过", "未通过", "阻塞", "未覆盖"}:
         issues.append(Issue("E_JOURNEY", "用户旅程结论必须是 通过/未通过/阻塞/未覆盖", section[1]))
         return False
-    if conclusion != "通过":
+    # 只有整批结论为“通过”时才要求旅程全通过；未交付批次可以有
+    # 未覆盖/未通过的旅程，不能为了过检查把真实结论改成通过。
+    package_section = find_section(sections, "包结论")
+    package_text = "\n".join(line for _, line in package_section[2]) if package_section else ""
+    package_match = re.search(r"交付结论[:：]\s*(通过|未交付（失败）|未交付（阻塞）)", package_text)
+    strict_pass = (package_match.group(1) == "通过") if package_match else True
+    if strict_pass and conclusion != "通过":
         issues.append(
             Issue("E_JOURNEY_NOT_PASSED", f"旅程结论为“{conclusion}”，整批不得判通过", section[1])
         )
@@ -1471,7 +1477,7 @@ def check_journey_section(
                 "\n".join(line for _, line in card_conclusion_section[2]),
             )
             card_conclusion = match.group(1) if match else ""
-        if card_conclusion != "通过":
+        if strict_pass and card_conclusion != "通过":
             issues.append(
                 Issue("E_JOURNEY_CARD", f"旅程卡 {name} 自身结论不是“通过”", section[1])
             )
@@ -2913,7 +2919,7 @@ def check_v1_ledger(
         journey_value = journey_match.group(1).strip() if journey_match else ""
         if not journey_value or v1_text_empty(journey_value):
             issues.append(Issue("E_FIELD", "包结论的“旅程结论”为空", package[1]))
-        elif journey_value != "通过":
+        elif conclusion == "通过" and journey_value != "通过":
             issues.append(
                 Issue("E_JOURNEY_NOT_PASSED", f"包结论写明旅程结论“{journey_value}”，不得判通过", package[1])
             )
