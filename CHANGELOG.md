@@ -1,5 +1,24 @@
 # 更新日志
 
+## [v1.5.2] - 2026-11-18
+
+计划表把“改完了”和“复测过了”分开：修复批只标记已修，复测批标记已复测；没复测的缺陷不能进发布批。
+
+### 新增
+
+- `scripts/verity_plan.py`：计划项新增 `retested_defects`；`awaiting_retest` 计算“已修未复测”，复测批用 `--retested-defect` 关闭。
+- `scripts/plan_selftest.py`：补“已修缺陷和欠账都要复测”的断言。
+
+### 变更
+
+- `references/acceptance.md` §8.9：计划表字段和循环协议同步“已修/已复测”两态。
+- 版本号 1.5.1 → 1.5.2。
+
+### 验证
+
+- `python3 scripts/plan_selftest.py`：25/25 通过。
+- `python3 scripts/selftest.py`：16/16 通过。
+
 ## [v1.5.1] - 2026-11-18
 
 批次巡检频率从 15 分钟改为 10 分钟；单条 15 分钟无读数跳下一条的节奏规则不变。

@@ -84,14 +84,20 @@ def main() -> int:
         check("修复批清缺陷可收口", code == 0, output)
 
         action = next_action(plan)
-        check("有欠账先要求复测批", action.get("action") == "plan_retest" and "D-01" in action.get("ids", []), str(action))
+        check(
+            "已修缺陷和欠账都要复测",
+            action.get("action") == "plan_retest"
+            and "D-01" in action.get("ids", [])
+            and "DEF-1" in action.get("ids", []),
+            str(action),
+        )
 
         result = run("add", "--plan", str(plan), "--id", "R", "--type", "retest")
         check("可以补复测批", result.returncode == 0, result.stdout.strip())
         action = next_action(plan)
         check("复测批排在发布前", action.get("action") == "dispatch" and action.get("batch") == "R", str(action))
 
-        code, output = record(plan, "--batch", "R", "--status", "closed", "--pass", "1", "--fail", "0", "--reviewer-signed", "--tag", "v-r", "--commit", "aaa1111", "--cleared-debt", "D-01")
+        code, output = record(plan, "--batch", "R", "--status", "closed", "--pass", "1", "--fail", "0", "--reviewer-signed", "--tag", "v-r", "--commit", "aaa1111", "--retested-defect", "DEF-1", "--cleared-debt", "D-01")
         check("复测清欠账可收口", code == 0, output)
 
         action = next_action(plan)

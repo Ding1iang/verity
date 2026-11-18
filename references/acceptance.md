@@ -321,7 +321,7 @@
 
 多批次的“下一件事”不靠聊天记忆，也不靠调度方临时判断，靠一张计划表。
 
-**计划表**：默认放 `docs/验收/verity/batch-plan.json`，路径写进适配层；一个工程一张。每批记录：ID、类型（准备 / 修复 / 回归 / 复测 / 发布）、状态（pending / running / closing / closed / blocked / cancelled）、尝试次数、连续无进展轮数、计数、发现缺陷、已修缺陷、登记欠账、已清欠账、复核签字、标签、提交、进度哈希。
+**计划表**：默认放 `docs/验收/verity/batch-plan.json`，路径写进适配层；一个工程一张。每批记录：ID、类型（准备 / 修复 / 回归 / 复测 / 发布）、状态（pending / running / closing / closed / blocked / cancelled）、尝试次数、连续无进展轮数、计数、发现缺陷、已修缺陷、已复测缺陷、登记欠账、已清欠账、复核签字、标签、提交、进度哈希。
 
 **命令**（`scripts/verity_plan.py`）：
 
@@ -339,7 +339,7 @@ python3 scripts/verity_plan.py status --plan <计划表>
 1. 跑 `next`，只执行它返回的动作：`dispatch` / `monitor` / `close` / `fix_closure` / `escalate` / `plan_repair` / `plan_retest` / `plan_release` / `done` / `stopped`。
 2. 派批必须开新会话；任务书自包含，只带任务书、计划表路径、本批 07 路径，不带上一批聊天记录。
 3. 批次结束先 `record --ledger <07>`：计数只从 07 读，不接受调度方口述；收口条件不满足就按 `fix_closure` 补，不许改判据。
-4. 有未闭环缺陷就 `plan_repair`；有未闭环欠账就 `plan_retest`；两者都清零才 `plan_release`。
+4. 有未闭环缺陷就 `plan_repair`；有已修但未复测的缺陷、或有未闭环欠账，就 `plan_retest`；修复批只证明“改完了”，复测批才证明“真的好了”，两者都清零才 `plan_release`。
 5. 同一批连续 3 轮没有新证据（进度哈希不变）就 `escalate`，先换环境 / 通道 / 判据 / 数据中的一个维度；达到尝试上限还不动，就把未完成项记欠账，派修复或复测批，不许继续撞同一面墙。
 6. `blocked` 只允许附举证单；没有举证单只能记欠账继续。`done` / `stopped` 是仅有的两个终点。
 

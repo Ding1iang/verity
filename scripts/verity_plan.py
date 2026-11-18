@@ -81,6 +81,20 @@ def open_defects(plan: dict) -> list[str]:
     return sorted(set(found) - set(fixed))
 
 
+def awaiting_retest(plan: dict) -> list[str]:
+    """已修但还没复测的缺陷 = 修复批 fixed_defects - 复测批 retested_defects。
+
+    修复批只证明“改完了”，复测批才证明“真的好了”；这两步分开，避免把
+    “已修”直接当成“已通过”。
+    """
+    fixed: list[str] = []
+    retested: list[str] = []
+    for item in plan["batches"]:
+        fixed.extend(_set(item, "fixed_defects", []))
+        retested.extend(_set(item, "retested_defects", []))
+    return sorted(set(fixed) - set(retested))
+
+
 def open_debt(plan: dict) -> list[str]:
     """未闭环欠账 = 所有批次登记的欠账 - 复测批已清除的欠账。"""
     registered: list[str] = []
@@ -160,6 +174,7 @@ def next_action(plan: dict) -> dict:
         return {"action": "stopped", "reason": "存在 blocked 批次，且已附举证单"}
 
     defects = open_defects(plan)
+    retest_needed = awaiting_retest(plan)
     debt = open_debt(plan)
 
     # 按计划表顺序找第一个可执行批次：修复批要有缺陷，复测批要有欠账，
@@ -168,17 +183,17 @@ def next_action(plan: dict) -> dict:
     for item in pending:
         if item["type"] == "repair" and not defects:
             continue
-        if item["type"] == "retest" and not debt:
+        if item["type"] == "retest" and not (debt or retest_needed):
             continue
-        if item["type"] == "release" and (defects or debt):
+        if item["type"] == "release" and (defects or debt or retest_needed):
             continue
         return {"action": "dispatch", "batch": item["id"], "type": item["type"]}
 
     # 队列里没有可执行批次了，再决定补哪一种批。
     if defects:
         return {"action": "plan_repair", "ids": defects}
-    if debt:
-        return {"action": "plan_retest", "ids": debt}
+    if retest_needed or debt:
+        return {"action": "plan_retest", "ids": sorted(set(retest_needed) | set(debt))}
 
     release = [item for item in plan["batches"] if item["type"] == "release"]
     if not release:
@@ -208,6 +223,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                 "counts": {"pass": 0, "fail": 0, "blocked": 0, "uncovered": 0},
                 "found_defects": [],
                 "fixed_defects": [],
+                "retested_defects": [],
                 "debt": [],
                 "cleared_debt": [],
                 "reviewer_signed": False,
@@ -240,6 +256,7 @@ def cmd_add(args: argparse.Namespace) -> int:
         "counts": {"pass": 0, "fail": 0, "blocked": 0, "uncovered": 0},
         "found_defects": [],
         "fixed_defects": [],
+        "retested_defects": [],
         "debt": [],
         "cleared_debt": [],
         "reviewer_signed": False,
@@ -299,6 +316,7 @@ def cmd_record(args: argparse.Namespace) -> int:
             }
         _append_unique(item.setdefault("found_defects", []), args.found_defect)
         _append_unique(item.setdefault("fixed_defects", []), args.fixed_defect)
+        _append_unique(item.setdefault("retested_defects", []), args.retested_defect)
         _append_unique(item.setdefault("debt", []), args.debt)
         _append_unique(item.setdefault("cleared_debt", []), args.cleared_debt)
         item["reviewer_signed"] = args.reviewer_signed
@@ -354,6 +372,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"pass={counts.get('pass', 0)} fail={counts.get('fail', 0)} "
             f"blocked={counts.get('blocked', 0)} uncovered={counts.get('uncovered', 0)} "
             f"defects={len(open_defects({'batches': [item]}))} "
+            f"retest={len(awaiting_retest({'batches': [item]}))} "
             f"debt={len(open_debt({'batches': [item]}))} "
             f"stale={item.get('stale_rounds', 0)}"
         )
@@ -394,6 +413,7 @@ def main() -> int:
     p.add_argument("--ledger", help="07 账本；给了就从账本读计数，忽略口述值")
     p.add_argument("--found-defect", action="append")
     p.add_argument("--fixed-defect", action="append")
+    p.add_argument("--retested-defect", action="append")
     p.add_argument("--debt", action="append")
     p.add_argument("--cleared-debt", action="append")
     p.add_argument("--reviewer-signed", action="store_true")
