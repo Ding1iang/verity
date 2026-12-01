@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from typing import Optional
 
 CHECKER = Path(__file__).resolve().parent / "check_evidence.py"
 REVIEWER = Path(__file__).resolve().parent / "check_reviewer.py"
+CLI = Path(__file__).resolve().parent / "verity.py"
 
 BATCH_INFO = """## 批次信息
 
@@ -175,6 +177,183 @@ def check_scope_parser() -> tuple[bool, str]:
         and placeholder_paths == []
     )
     return ok, f"做={do_paths}，不做={dont_paths}，目录前缀匹配={matched}，占位符={placeholder_paths}"
+
+
+def _write_fixture(root: Path, relative: str, text: str) -> Path:
+    """在自测临时目录里写一个样本文件。"""
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _run_scan(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """跑 scan 子命令；样本都放在临时目录，不触碰仓库文件。"""
+    return subprocess.run(
+        [sys.executable, str(CLI), "scan", "--root", str(root), *args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _scan_file_count(output: str) -> int:
+    """从 scan 摘要里读实际扫描文件数；读不到返回 -1。"""
+    match = re.search(r"verity scan：(\d+) 个文件", output)
+    return int(match.group(1)) if match else -1
+
+
+def _assignment_text(key: str, value: str, template: str = "const {key} = '{value}';") -> str:
+    """拼出赋值样本；键名通过占位符传入，避免测试源码自己触发凭据规则。"""
+    return template.format(key=key, value=value)
+
+
+def check_scan(root: Path) -> list[tuple[str, bool, str]]:
+    """发布扫描回归：真密钥要抓、误报不抓、排除目录不扫。
+
+    凭据值在运行时拼接，避免测试源码本身被仓库外的密钥扫描器命中。
+    """
+    results: list[tuple[str, bool, str]] = []
+    password_value = "Tr0ub" + "4dor&3"
+    api_key_value = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+    github_value = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+    private_header = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    phone_value = "138" + "00138000"
+    email_value = "someone" + "@" + "qq.com"
+
+    clean = root / "scan-clean"
+    false_positive_file = _write_fixture(
+        clean,
+        "src/Feature.ets",
+        "\n".join(
+            [
+                "// 令牌名、CSS 变量名和错误常量名都不是凭据值。",
+                "const bindings = [{ webToken: 'strike' }];",
+                "const LOCATE_TOKEN = '--editor-task-locate-color';",
+                "const SEL_TOKEN = '--editor-selection-color';",
+                "const ERR_WRONG_BACKUP_PASSWORD = 'RK_ERR_WRONG_BACKUP_PASSWORD';",
+                "",
+            ]
+        ),
+    )
+    for relative, text in (
+        ("build/generated.js", _assignment_text("password", password_value) + "\n"),
+        ("dist/bundle.js", _assignment_text("password", password_value) + "\n"),
+        ("node_modules/pkg/index.js", _assignment_text("password", password_value) + "\n"),
+        ("oh_modules/pkg/index.ets", _assignment_text("password", password_value) + "\n"),
+        (".hvigor/cache/state.json", '{"' + "token" + '": "' + github_value + '"}\n'),
+        (".git/config", _assignment_text("password", password_value, "{key} = {value}") + "\n"),
+        (".agents/worktree/secret.txt", _assignment_text("password", password_value, "{key} = {value}") + "\n"),
+        (
+            "docs/history.md",
+            "历史记录 " + _assignment_text("password", password_value) + "，联系 " + phone_value + "。\n",
+        ),
+        ("evidence/acceptance.log", _assignment_text("password", password_value) + "\n"),
+        ("perf/evidence/log.txt", "手机号 " + phone_value + "\n"),
+    ):
+        _write_fixture(clean, relative, text)
+
+    # 1) 默认排除：只剩交付源码 1 个文件，且没有任何凭据命中。
+    process = _run_scan(clean, "--release")
+    output = process.stdout + process.stderr
+    ok = process.returncode == 0 and _scan_file_count(output) == 1 and "0 个发布阻断项" in output
+    results.append(
+        (
+            "scan-default-exclude",
+            ok,
+            f"退出 {process.returncode}，扫描 {_scan_file_count(output)} 个文件",
+        )
+    )
+
+    # 2) 关掉默认排除后，docs/build 里的样本必须被扫到并阻断，证明不是漏扫。
+    process = _run_scan(clean, "--release", "--no-default-excludes")
+    output = process.stdout + process.stderr
+    hit_docs = "docs/history.md" in output
+    hit_build = "build/generated.js" in output
+    results.append(
+        (
+            "scan-no-default-excludes",
+            process.returncode == 1 and hit_docs and hit_build,
+            f"退出 {process.returncode}，docs={hit_docs}，build={hit_build}",
+        )
+    )
+
+    # 3) 误报规则：webToken / LOCATE_TOKEN / SEL_TOKEN / 错误常量都不应命中。
+    findings = verity.scan_secrets([false_positive_file])
+    detail = "、".join(finding.label for finding in findings) or "0 命中"
+    results.append(("scan-false-positive", not findings, detail))
+
+    # 4) 真凭据：密码、API key、GitHub token、私钥必须逐类抓到。
+    _write_fixture(clean, "src/real-password.ets", _assignment_text("password", password_value) + "\n")
+    _write_fixture(
+        clean,
+        "src/real-password-typed.ets",
+        _assignment_text("password", password_value, "const {key}: string = '{value}';") + "\n",
+    )
+    _write_fixture(clean, "src/real-api-key.env", "API_" + "KEY=" + api_key_value + "\n")
+    _write_fixture(clean, "src/real-db-password.env", 'DB_PASSWORD="' + password_value + '"\n')
+    _write_fixture(clean, "src/real-github.ets", _assignment_text("token", github_value) + "\n")
+    _write_fixture(clean, "src/real-private.pem", f"{private_header}\nMIIB\n")
+    process = _run_scan(clean, "--release")
+    output = process.stdout + process.stderr
+    required = {
+        "real-password.ets": "命中明文凭据",
+        "real-password-typed.ets": "命中明文凭据",
+        "real-api-key.env": "命中API key",
+        "real-db-password.env": "命中明文凭据",
+        "real-github.ets": "命中GitHub token",
+        "real-private.pem": "命中私钥",
+    }
+    missing = [name for name, label in required.items() if name not in output or label not in output]
+    results.append(
+        (
+            "scan-real-secret",
+            process.returncode == 1 and not missing,
+            f"退出 {process.returncode}，缺失={missing or '无'}",
+        )
+    )
+
+    # 5) 自定义排除：--exclude 追加的目录不扫描。
+    excluded = root / "scan-excluded"
+    _write_fixture(excluded, "src/ok.ets", "const label = 'not-a-secret';\n")
+    _write_fixture(excluded, "legacy/old.ets", _assignment_text("password", password_value) + "\n")
+    process = _run_scan(excluded, "--release", "--exclude", "legacy/**")
+    output = process.stdout + process.stderr
+    ok = process.returncode == 0 and _scan_file_count(output) == 1 and "legacy/old.ets" not in output
+    results.append(
+        (
+            "scan-custom-exclude",
+            ok,
+            f"退出 {process.returncode}，扫描 {_scan_file_count(output)} 个文件",
+        )
+    )
+
+    # 6) 公开联系方式默认只提醒；--strict-pii 才阻断发布。
+    pii = root / "scan-pii"
+    _write_fixture(
+        pii,
+        "src/Contact.ets",
+        "export const CONTACT_EMAIL: string = '" + email_value + "';\n"
+        + "export const CONTACT_PHONE = '" + phone_value + "';\n",
+    )
+    normal = _run_scan(pii, "--release")
+    normal_output = normal.stdout + normal.stderr
+    strict = _run_scan(pii, "--release", "--strict-pii")
+    strict_output = strict.stdout + strict.stderr
+    ok = (
+        normal.returncode == 0
+        and "提醒，不阻断发布" in normal_output
+        and strict.returncode == 1
+        and "个发布阻断项" in strict_output
+    )
+    results.append(
+        (
+            "scan-pii",
+            ok,
+            f"默认退出 {normal.returncode}，严格退出 {strict.returncode}",
+        )
+    )
+    return results
 
 
 def make_v1_cases(root: Path) -> list[tuple[str, Path, str]]:
@@ -467,7 +646,17 @@ def main() -> int:
         plan_ok = plan_process.returncode == 0
         plan_output = (plan_process.stdout + plan_process.stderr).strip().splitlines()
 
-        total = len(cases) + len(v1_cases) + len(reviewer_cases) + 1
+        # 发布扫描：真凭据、误报规则和目录排除各留回归样本。
+        scan_results = check_scan(root)
+        total = len(cases) + len(v1_cases) + len(reviewer_cases) + 1 + len(scan_results)
+        for label, ok, detail in scan_results:
+            if ok:
+                passed += 1
+                print(f"[PASS] {label}：{detail}")
+            else:
+                failures.append(label)
+                print(f"[FAIL] {label}：{detail}")
+
         if plan_ok:
             passed += 1
             print("[PASS] plan-machine：25/25 转换")

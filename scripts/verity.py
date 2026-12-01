@@ -590,20 +590,247 @@ def init_task(args: argparse.Namespace) -> int:
 # 发布前后用的本地工具：doctor / gate / manifest / report / metrics / upgrade / scan
 # ---------------------------------------------------------------------------
 
-SECRET_PATTERNS = (
-    (re.compile(r"AKIA[0-9A-Z]{16}"), "AWS Access Key"),
-    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "GitHub token"),
-    (re.compile(r"sk-[A-Za-z0-9]{20,}"), "API key"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "私钥"),
+# 发布扫描默认跳过的目录：构建产物、依赖、缓存、版本库和代理工作区。
+# 这些内容要么能由源码重新生成，要么不属于随包交付物；扫描它们只会把
+# 依赖 LICENSE、构建缓存和工具日志里的公开联系方式放大成噪声。
+SCAN_DEFAULT_EXCLUDED_DIRS = frozenset(
+    {
+        # 版本库与代理工作区
+        ".git",
+        ".hg",
+        ".svn",
+        ".agents",
+        # 构建产物
+        "build",
+        "dist",
+        "out",
+        "target",
+        "coverage",
+        # 依赖目录
+        "node_modules",
+        "bower_components",
+        "oh_modules",
+        "vendor",
+        # 缓存与工具临时目录
+        ".hvigor",
+        ".hvigor-codex",
+        ".cache",
+        ".tmp",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".gradle",
+        ".idea",
+        ".vscode",
+        # 历史文档与验收证据不随应用包交付
+        "docs",
+        "doc",
+        "perf",
+        "evidence",
+        "research",
+        "device-regression",
+    }
+)
+# 二进制/归档文件不做文本扫描；发布包本身也可能被误放进源码树。
+SCAN_BINARY_SUFFIXES = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".gz",
+        ".tar",
+        ".7z",
+        ".rar",
+        ".jar",
+        ".class",
+        ".so",
+        ".dylib",
+        ".dll",
+        ".exe",
+        ".bin",
+        ".hap",
+        ".har",
+        ".hsp",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".otf",
+        ".mp3",
+        ".mp4",
+        ".mov",
+        ".avi",
+        ".sqlite",
+        ".db",
+    }
+)
+# 环境变量/配置项常以大写键名保存凭据；只在配置文件后缀里启用，
+# 避免把源码里的 `ERR_WRONG_BACKUP_PASSWORD` 这类错误常量当成密码。
+SCAN_CONFIG_SUFFIXES = frozenset(
+    {".env", ".ini", ".cfg", ".conf", ".properties", ".yaml", ".yml", ".toml", ".json", ".json5"}
+)
+# 带值的密钥形态：这些不是“字段名叫 token”，而是值本身就像密钥。
+SECRET_SHAPE_PATTERNS = (
+    (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"), "私钥"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS Access Key"),
     (
-        re.compile(r"(?i)(?:password|passwd|secret|token)\s*[:=]\s*['\"][^'\"]{6,}['\"]"),
-        "明文凭据",
+        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+        "GitHub token",
     ),
+    (re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b"), "API key"),
+    (re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "API key"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "Google API key"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
+    (
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+        "JWT",
+    ),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}"), "Bearer token"),
+)
+# 明文凭据赋值。键名必须是独立词：`webToken`、`LOCATE_TOKEN`、`SEL_TOKEN`、
+# `ERR_WRONG_BACKUP_PASSWORD` 只是标识符/常量名，不是密码字段，不能上报。
+CREDENTIAL_ASSIGNMENT_PATTERN = re.compile(
+    r"(?i)(?<![\w$])(?P<keyquote>['\"]?)(?:password|passwd|pwd|secret|api[_-]?key|"
+    r"private[_-]?key|access[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|"
+    r"refresh[_-]?token|token)(?P=keyquote)\s*"
+    r"(?::\s*[A-Za-z_$][\w$<>\[\]|., ?]*\s*)?[:=]\s*"
+    r"(?P<quote>['\"])(?P<value>[^'\"\r\n]{6,})(?P=quote)"
+)
+# 配置文件里允许业务前缀，例如 DB_PASSWORD、APP_API_KEY、client_secret；
+# 不放宽到任意含 token 的键名，避免把 LOCATE_TOKEN/SEL_TOKEN 等标识符算成凭据。
+CREDENTIAL_ENV_PATTERN = re.compile(
+    r"(?i)^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*"
+    r"(?:PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY)\s*[:=]\s*"
+    r"(?:'(?P<single>[^'\r\n]{6,})'|\"(?P<double>[^\"\r\n]{6,})\"|(?P<bare>[^\s'\"#]{6,}))"
 )
 PII_PATTERNS = (
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "邮箱"),
     (re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"), "手机号"),
 )
+
+
+@dataclass(frozen=True)
+class ScanFinding:
+    """一条扫描命中；blocking=False 表示提醒项，不阻断发布。"""
+
+    path: Path
+    line_number: int
+    label: str
+    blocking: bool = True
+
+    def render(self) -> str:
+        """输出统一为“路径:行号 命中标签”，便于日志定位和人工复核。"""
+        return f"{self.path}:{self.line_number} 命中{self.label}"
+
+
+def _is_placeholder_secret(value: str) -> bool:
+    """排除占位符和模板值，避免把 `your_password`、`${PASSWORD}` 当成真凭据。"""
+    normalized = value.strip()
+    lowered = normalized.lower()
+    if not any(char.isalnum() for char in normalized):
+        return True
+    if lowered in {
+        "password",
+        "passwd",
+        "secret",
+        "changeme",
+        "change_me",
+        "placeholder",
+        "example",
+        "dummy",
+        "none",
+        "null",
+        "undefined",
+        "todo",
+    }:
+        return True
+    if normalized.startswith(("<", "${", "{{", "process.env", "os.environ")):
+        return True
+    return bool(re.fullmatch(r"[xX*._-]{6,}", normalized))
+
+
+def _match_credential(line: str, path: Path) -> Optional[str]:
+    """返回凭据标签；先认密钥形态，再认明确字段赋值。"""
+    for pattern, label in SECRET_SHAPE_PATTERNS:
+        if pattern.search(line):
+            return label
+    match = CREDENTIAL_ASSIGNMENT_PATTERN.search(line)
+    if match and not _is_placeholder_secret(match.group("value")):
+        return "明文凭据"
+    if path.suffix.lower() in SCAN_CONFIG_SUFFIXES:
+        match = CREDENTIAL_ENV_PATTERN.search(line)
+        value = ""
+        if match:
+            value = match.group("single") or match.group("double") or match.group("bare") or ""
+        if value and not _is_placeholder_secret(value):
+            return "明文凭据"
+    return None
+
+
+def _match_excluded(relative: Path, patterns: tuple[str, ...]) -> bool:
+    """判断相对路径是否命中排除规则；无斜杠的规则按目录/文件名匹配。"""
+    rel_posix = relative.as_posix()
+    for raw in patterns:
+        pattern = raw.replace("\\", "/").strip().strip("/")
+        if not pattern:
+            continue
+        if "/" not in pattern:
+            if any(char in pattern for char in "*?["):
+                if fnmatch.fnmatch(relative.name, pattern):
+                    return True
+            elif any(part == pattern for part in relative.parts):
+                return True
+            continue
+        # `docs/**` 这类规则连 docs 目录本身一起排除，否则 os.walk 会先进入
+        # docs 再逐文件判断，既慢又会把目录本身漏掉。
+        if pattern.endswith("/**"):
+            pattern = pattern[:-3]
+        if rel_posix == pattern or rel_posix.startswith(pattern + "/") or fnmatch.fnmatch(rel_posix, pattern):
+            return True
+    return False
+
+
+def collect_scan_files(
+    targets: list[Path],
+    excludes: tuple[str, ...],
+    use_default_excludes: bool,
+) -> tuple[list[Path], int]:
+    """收集待扫描文件并剪掉排除目录；显式传入的文件始终扫描。"""
+    files: list[Path] = []
+    excluded_dirs = 0
+    for target in targets:
+        if target.is_file():
+            files.append(target)
+            continue
+        if not target.is_dir():
+            continue
+        for dir_path, dir_names, file_names in os.walk(target, topdown=True, followlinks=False):
+            current = Path(dir_path)
+            relative_dir = current.relative_to(target)
+            kept_dirs: list[str] = []
+            for name in sorted(dir_names):
+                relative = relative_dir / name if relative_dir.parts else Path(name)
+                if use_default_excludes and name.lower() in SCAN_DEFAULT_EXCLUDED_DIRS:
+                    excluded_dirs += 1
+                    continue
+                if _match_excluded(relative, excludes):
+                    excluded_dirs += 1
+                    continue
+                kept_dirs.append(name)
+            dir_names[:] = kept_dirs
+            for name in sorted(file_names):
+                relative = relative_dir / name if relative_dir.parts else Path(name)
+                if _match_excluded(relative, excludes):
+                    continue
+                files.append(current / name)
+    return sorted(set(files)), excluded_dirs
+
+
 DEFAULT_ANTI_BYPASS_POLICY = {
     "enabled": True,
     "protected_paths": [
@@ -1031,34 +1258,47 @@ def check_anti_bypass(root: Path, base: str) -> list[str]:
     return issues
 
 
-def scan_secrets(paths: list[Path]) -> list[str]:
-    """扫描令牌、私钥、明文凭据和常见个人信息；只读文本文件。"""
-    findings: list[str] = []
+def scan_secrets(paths: list[Path], *, pii_blocking: bool = False) -> list[ScanFinding]:
+    """扫描令牌、私钥、明文凭据和常见个人信息；只读文本文件。
+
+    pii_blocking=False 时邮箱/手机号只作为提醒项返回：公开联系方式不算密钥，
+    发布扫描不应因此阻断；项目需要强制拦截个人信息时再打开 pii_blocking。
+    """
+    findings: list[ScanFinding] = []
     for path in paths:
-        if not path.is_file() or path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip", ".pdf"}:
+        if not path.is_file() or path.suffix.lower() in SCAN_BINARY_SUFFIXES:
             continue
         try:
+            # 超大文本通常是日志/构建缓存，不属于源码交付物；避免整文件读入内存。
+            if path.stat().st_size > 4 * 1024 * 1024:
+                continue
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         for line_number, line in enumerate(text.splitlines(), 1):
+            label = _match_credential(line, path)
+            if label:
+                findings.append(ScanFinding(path, line_number, label, blocking=True))
             # 哈希、提交号和 base64 摘要里可能出现连续数字，先剔除长十六进制串，
-            # 否则 64 位 SHA-256 会被手机号规则误报；真正的凭据仍会在原文其他位置命中。
-            line = re.sub(r"\b[0-9a-fA-F]{32,}\b", "", line)
-            for pattern, label in SECRET_PATTERNS + PII_PATTERNS:
-                match = pattern.search(line)
+            # 否则 64 位 SHA-256 会被手机号规则误报；凭据检测仍用原始行，避免漏掉
+            # 十六进制形态的密钥值。
+            pii_line = re.sub(r"\b[0-9a-fA-F]{32,}\b", "", line)
+            for pattern, pii_label in PII_PATTERNS:
+                match = pattern.search(pii_line)
                 if not match:
                     continue
+                token = match.group(0)
                 # 邮箱规则排除 git 远程地址和文档示例域名，避免把 ssh://git@host
                 # 与 @example.invalid 这类占位地址误报成个人数据。
-                token = match.group(0)
-                if label == "邮箱" and (
+                if pii_label == "邮箱" and (
                     token.startswith("git@")
                     or token.endswith(".invalid")
                     or token.endswith("example.com")
+                    or token.endswith("example.org")
                 ):
                     continue
-                findings.append(f"{path}:{line_number} 命中{label}")
+                findings.append(ScanFinding(path, line_number, pii_label, blocking=pii_blocking))
+                break
     return findings
 
 
@@ -1730,23 +1970,35 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    """安全/脱敏扫描：默认只告警；发布模式（--release）命中即失败。"""
+    """安全/脱敏扫描：默认只告警；发布模式只对密钥/凭据命中失败。
+
+    邮箱、手机号默认是提醒项：公开联系方式属于正常交付内容，不能当成密钥
+    阻断发布；需要强拦个人信息时用 --strict-pii。
+    """
     root = Path(args.root).expanduser().resolve()
     targets = [Path(item).expanduser().resolve() for item in args.paths] if args.paths else [root]
-    files: list[Path] = []
-    for target in targets:
-        if target.is_file():
-            files.append(target)
-        elif target.is_dir():
-            files.extend(
-                path for path in target.rglob("*")
-                if path.is_file() and ".git" not in path.parts and "dist" not in path.parts
-            )
-    findings = scan_secrets(files)
-    print(f"verity scan：{len(files)} 个文件，命中 {len(findings)} 项")
-    for finding in findings[:50]:
-        print(f"  [{'FAIL' if args.release else 'WARN'}] {finding}")
-    if args.release and findings:
+    excludes = tuple(args.exclude or ())
+    files, excluded_dirs = collect_scan_files(
+        targets,
+        excludes,
+        use_default_excludes=not args.no_default_excludes,
+    )
+    findings = scan_secrets(files, pii_blocking=args.strict_pii)
+    blocking = [finding for finding in findings if finding.blocking]
+    advisory = [finding for finding in findings if not finding.blocking]
+    print(
+        f"verity scan：{len(files)} 个文件（排除 {excluded_dirs} 个目录），"
+        f"命中 {len(blocking)} 个发布阻断项、{len(advisory)} 个提醒项"
+    )
+    for finding in blocking[:50]:
+        print(f"  [{'FAIL' if args.release else 'WARN'}] {finding.render()}")
+    for finding in advisory[:20]:
+        print(f"  [WARN] {finding.render()}（提醒，不阻断发布）")
+    if len(blocking) > 50:
+        print(f"  ……其余 {len(blocking) - 50} 个阻断项未逐条打印")
+    if len(advisory) > 20:
+        print(f"  ……其余 {len(advisory) - 20} 个提醒项未逐条打印")
+    if args.release and blocking:
         return 1
     return 0
 
@@ -1847,7 +2099,24 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser = subparsers.add_parser("scan", help="扫描令牌、私钥、明文凭据和个人信息")
     scan_parser.add_argument("--root", default=".", help="扫描根目录")
     scan_parser.add_argument("--paths", nargs="*", help="只扫描指定文件/目录")
-    scan_parser.add_argument("--release", action="store_true", help="发布模式：命中即失败")
+    scan_parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="追加排除的目录/文件（相对扫描根，支持 * 通配，可重复）",
+    )
+    scan_parser.add_argument(
+        "--no-default-excludes",
+        action="store_true",
+        help="不跳过默认的构建/依赖/缓存/版本库/历史文档目录",
+    )
+    scan_parser.add_argument(
+        "--strict-pii",
+        action="store_true",
+        help="把邮箱/手机号也视为发布阻断项（默认仅提醒）",
+    )
+    scan_parser.add_argument("--release", action="store_true", help="发布模式：密钥/凭据命中即失败")
     scan_parser.set_defaults(handler=cmd_scan)
     return parser
 
