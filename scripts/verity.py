@@ -893,6 +893,28 @@ def load_json_object(path: Path) -> dict:
     return data
 
 
+def manifest_require_tracked(adapter_path: Optional[Path]) -> bool:
+    """判断证据包清单是否强制要求文件被 git 跟踪。
+
+    默认是 True，保持 gate 原来的严格行为；项目可在适配层里写
+    `manifest.require_tracked: false`，用于证据包只做本地留档、不随
+    应用代码提交的场景。此时仍校验文件存在、哈希和清单完整性，但
+    不要求 tracked。读不到适配层或字段类型不对时按默认 True 处理，
+    避免静默放宽。
+    """
+    if adapter_path is None:
+        return True
+    try:
+        data = load_json_object(adapter_path)
+    except ValueError:
+        return True
+    manifest = data.get("manifest", {})
+    if not isinstance(manifest, dict):
+        return True
+    flag = manifest.get("require_tracked", True)
+    return flag if isinstance(flag, bool) else True
+
+
 def find_single_ledger(root: Path) -> Optional[Path]:
     """未显式给账本时，只在根目录恰好一份 07 时自动选择，避免误判别的批次。"""
     ledgers = sorted(root.glob("07-*.md"))
@@ -1401,8 +1423,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if matrix.is_file():
         # 这些数字是 verity 自身文档的实测读数；夹具数量升级时必须同步，否则 doctor 会把正确文档判成漂移。
         expected_counts = {
-            root / "README.md": ("59 个反例", "合计 62 / 80"),
-            root / "CHANGELOG.md": ("59/59", "62 / 80"),
+            root / "README.md": ("59 个反例", "合计 65 / 80"),
+            root / "CHANGELOG.md": ("59/59", "65 / 80"),
             matrix: ("59/59",),
         }
         missing_counts: list[str] = []
@@ -1504,8 +1526,16 @@ def cmd_gate(args: argparse.Namespace) -> int:
 
     manifest = ledger.parent / "manifest.json"
     if manifest.is_file():
+        # 项目可通过适配层把证据包设为“本地留档、不随应用代码提交”；
+        # 此时仍校验文件存在/哈希/清单完整性，但不要求 git tracked。
+        require_tracked = manifest_require_tracked(
+            Path(args.adapter).expanduser() if args.adapter else None
+        )
+        manifest_cmd = [sys.executable, str(Path(__file__).resolve()), "manifest", "--root", str(root), "--ledger", str(ledger), "--check"]
+        if require_tracked:
+            manifest_cmd.append("--strict")
         result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "manifest", "--root", str(root), "--ledger", str(ledger), "--check", "--strict"],
+            manifest_cmd,
             capture_output=True,
             text=True,
             check=False,

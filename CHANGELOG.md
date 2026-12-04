@@ -1,5 +1,37 @@
 # 更新日志
 
+## [v1.5.7] - 2026-12-04
+
+补证据包清单的适配层开关，并把发布扫描误报收窄；默认行为不变，只有显式配置才放宽跟踪要求。
+
+### 新增
+
+- `scripts/verity.py`：新增 `manifest.require_tracked` 适配层开关，默认 `true`；设为 `false` 时 gate 仍校验清单文件、SHA-256、字节数和完整性，但不要求 `git tracked`。
+- `scripts/selftest.py`：新增默认严格、显式放宽、坏 JSON 仍严格三条回归；自测 22 → 23 项。
+
+### 变更
+
+- `references/adapter.md`、`templates/adapter.json`：补 `manifest.require_tracked` 字段说明。
+- `README.md`、`CONTRIBUTING.md`：同步自测、打包文件数和打包体积读数。
+- `SECURITY.md`：支持范围改为 1.5.x。
+- 版本号 1.5.6 → 1.5.7。
+
+### 修复
+
+- 收窄发布扫描的误报规则，避免正常文本被当成凭据。
+
+### 验证
+
+- `python3 scripts/selftest.py`：23/23 通过。
+- `python3 scripts/plan_selftest.py`：25/25 通过。
+- `python3 scripts/anti_examples.py`：59/59 夹具按预期。
+- `bash tests/init-selftest.sh`：6/6 通过。
+- `python3 scripts/check_coverage.py --selftest`：11/11 通过。
+- 五个示例账本 `check_evidence.py`：全部 exit 0。
+- `examples/04-project-v1`、`examples/05-release` 的 `verity.py gate ... --run`：各 5/5 通过。
+- `python3 scripts/verity.py gate --selftest`：正负对照全过。
+- `python3 scripts/package.py --check`：产品 27 / 30，资料 38 / 45，合计 65 / 80。
+
 ## [v1.5.6] - 2026-11-18
 
 未交付批次的旅程卡可以记未通过/未覆盖，不再被强制改成通过；只有整批结论为“通过”时才要求旅程全通过。

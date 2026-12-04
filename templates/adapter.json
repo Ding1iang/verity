@@ -18,6 +18,10 @@
       "command": "<在干净 HEAD 工作树执行的取证命令；check_evidence.py --run 会记录退出码和输出>"
     }
   ],
+  "manifest": {
+    "require_tracked": true,
+    "_comment": "可选：证据包必须被 git 跟踪，默认 true；仅在证据包本地留档、不随应用代码提交时设为 false"
+  },
   "commands": {
     "static": [
       {

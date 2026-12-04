@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -177,6 +178,32 @@ def check_scope_parser() -> tuple[bool, str]:
         and placeholder_paths == []
     )
     return ok, f"做={do_paths}，不做={dont_paths}，目录前缀匹配={matched}，占位符={placeholder_paths}"
+
+
+def check_manifest_require_tracked() -> tuple[bool, str]:
+    """回归：适配层开关默认严格，显式 false 才放宽，坏 JSON 仍按严格处理。"""
+    with tempfile.TemporaryDirectory(prefix="verity-adapter-") as temporary:
+        root = Path(temporary)
+        strict = root / "strict.json"
+        strict.write_text('{"schema":"verity-adapter/v1","schema_version":1}', encoding="utf-8")
+        relaxed = root / "relaxed.json"
+        relaxed.write_text(
+            json.dumps(
+                {"schema": "verity-adapter/v1", "schema_version": 1, "manifest": {"require_tracked": False}},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        broken = root / "broken.json"
+        broken.write_text("not-json", encoding="utf-8")
+        checks = {
+            "无适配层": verity.manifest_require_tracked(None) is True,
+            "默认严格": verity.manifest_require_tracked(strict) is True,
+            "显式放宽": verity.manifest_require_tracked(relaxed) is False,
+            "坏 JSON 仍严格": verity.manifest_require_tracked(broken) is True,
+        }
+        ok = all(checks.values())
+        return ok, "，".join(f"{name}={'通过' if value else '失败'}" for name, value in checks.items())
 
 
 def _write_fixture(root: Path, relative: str, text: str) -> Path:
@@ -674,6 +701,14 @@ def main() -> int:
         else:
             failures.append("scope-multi-path")
             print(f"[FAIL] scope-multi-path：{scope_detail}")
+        tracked_ok, tracked_detail = check_manifest_require_tracked()
+        total += 1
+        if tracked_ok:
+            passed += 1
+            print(f"[PASS] manifest-require-tracked：{tracked_detail}")
+        else:
+            failures.append("manifest-require-tracked")
+            print(f"[FAIL] manifest-require-tracked：{tracked_detail}")
         print(f"结果：{passed}/{total} 通过")
     if failures:
         print("未通过的样本：" + "、".join(failures), file=sys.stderr)
